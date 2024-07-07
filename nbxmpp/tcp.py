@@ -38,7 +38,6 @@ class TCPConnection(Connection):
         Connection.__init__(self, *args, **kwargs)
 
         self._client = Gio.SocketClient.new()
-        self._client.set_protocol(Gio.SocketProtocol.TCP)
         self._client.set_timeout(7)
 
         if self._address.proxy is not None:
