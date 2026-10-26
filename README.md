@@ -27,6 +27,7 @@
 ## Features
 
 - List of [supported XEPs](https://xmpp.org/software/libraries/python-nbxmpp/)
+- Development notes for [Explicit Mentions](docs/explicit-mentions.md)
 
 ### Setup
 

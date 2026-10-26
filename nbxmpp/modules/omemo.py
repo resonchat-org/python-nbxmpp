@@ -9,6 +9,8 @@ from __future__ import annotations
 from typing import Literal
 from typing import TYPE_CHECKING
 
+from collections.abc import Sequence
+
 from nbxmpp.errors import MalformedStanzaError
 from nbxmpp.modules.base import BaseModule
 from nbxmpp.modules.util import finalize
@@ -426,7 +428,7 @@ def create_omemo_message(
     stanza: Message,
     omemo_message: OMEMOMessage,
     store_hint: bool = True,
-    node_whitelist: list[tuple[str, str]] | None = None,
+    node_whitelist: Sequence[tuple[str, str | None]] | None = None,
 ) -> None:
     """
     <message>
@@ -504,12 +506,12 @@ def get_key_transport_message(
     return message
 
 
-def cleanup_stanza(stanza: Message, node_whitelist: list[tuple[str, str]]) -> None:
+def cleanup_stanza(
+    stanza: Message, node_whitelist: Sequence[tuple[str, str | None]]
+) -> None:
     whitelisted_nodes: list[Node] = []
     for tag, ns in node_whitelist:
-        node = stanza.getTag(tag, namespace=ns)
-        if node is not None:
-            whitelisted_nodes.append(node)
+        whitelisted_nodes.extend(stanza.getTags(tag, namespace=ns))
 
     for node in list(stanza.getChildren()):
         stanza.delChild(node)

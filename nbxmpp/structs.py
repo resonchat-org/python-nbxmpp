@@ -45,7 +45,9 @@ from nbxmpp.language import LanguageRange
 from nbxmpp.language import LanguageTag
 from nbxmpp.modules.dataforms import MultipleDataForm
 from nbxmpp.modules.dataforms import SimpleDataForm
+from nbxmpp.modules.fallback import FallbackRange
 from nbxmpp.modules.fallback import FallbacksForT
+from nbxmpp.modules.fallback import get_fallback_ranges
 from nbxmpp.modules.fallback import strip_fallback
 from nbxmpp.namespaces import Namespace
 from nbxmpp.protocol import Iq
@@ -1138,11 +1140,12 @@ class MessageProperties:
     moderation: ModerationData | None = None
     retraction: RetractionData | None = None
     attention: bool = False
-    forms = None
+    forms: list[Node] | None = None
     xhtml: XHTMLData | None = None
     security_label: SecurityLabel | None = None
     chatstate: Chatstate | None = None
     reactions: Reactions | None = None
+    mentions: MentionsData | None = None
     # keys of the open_graph dict are URLs defined by the "about" attr of the
     # corresponding <Description> element (RDF namespace)
     open_graph: dict[str, OpenGraphData] = field(default_factory=dict)
@@ -1490,6 +1493,58 @@ class MDSData:
     stanza_id_by: JID
 
 
+@dataclass(frozen=True)
+class Mention:
+    """An explicit target, independently of its optional textual representation."""
+
+    jid: JID | None = None
+    occupant_id: str | None = None
+    group: str | None = None
+    uri: str | None = None
+    begin: int | None = None
+    end: int | None = None
+    language: str | None = None
+    active: bool = False
+    noping: bool = False
+    unknown_modifiers: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        targets = (self.jid, self.occupant_id, self.group)
+        if sum(target is not None for target in targets) != 1:
+            raise ValueError("A mention must have exactly one target")
+        if self.occupant_id == "" or self.group == "":
+            raise ValueError("Mention target must not be empty")
+        if (self.begin is None) != (self.end is None):
+            raise ValueError("Mention range requires both begin and end")
+        if self.begin is not None:
+            if (
+                type(self.begin) is not int
+                or type(self.end) is not int
+                or self.begin < 0
+                or self.begin >= self.end
+            ):
+                raise ValueError("Invalid mention range")
+        if self.uri is not None and self.group is None:
+            raise ValueError("Only group mentions have a URI")
+
+    def without_range(self) -> Mention:
+        return dataclasses.replace(self, begin=None, end=None)
+
+    def shifted(self, offset: int) -> Mention:
+        if self.begin is None or self.end is None:
+            return self
+        return dataclasses.replace(
+            self, begin=self.begin + offset, end=self.end + offset
+        )
+
+
+@dataclass(frozen=True)
+class MentionsData:
+    mentions: tuple[Mention, ...]
+    # Discarding malformed entries must not bypass the room's mention limit.
+    count: int
+
+
 @dataclass
 class BodyData:
     def __init__(
@@ -1502,19 +1557,20 @@ class BodyData:
         self._body_map = LanguageMap()
         self._fallbacks_for = fallbacks_for
         self._fallback_ns = fallback_ns
+        self._language = stanza.getXmlLang()
 
         for body in stanza.getTags("body"):
             lang = body.getAttr("xml:lang")
             lang_tag = LanguageTag(tag=lang) if lang else None
             self._body_map[lang_tag] = (lang, body.getData())
 
-    def get(
+    def _get_body(
         self,
         language_range: Sequence[LanguageRange] | None,
-    ) -> str:
+    ) -> tuple[str | None, str]:
 
         if not self._body_map:
-            return ""
+            return None, ""
 
         if language_range is None:
             lang, text = self._body_map.any()
@@ -1525,6 +1581,14 @@ class BodyData:
             except KeyError:
                 lang, text = self._body_map.any()
 
+        return lang, text
+
+    def get(
+        self,
+        language_range: Sequence[LanguageRange] | None,
+    ) -> str:
+        lang, text = self._get_body(language_range)
+
         if not self._fallbacks_for or not self._fallback_ns:
             return text
 
@@ -1533,6 +1597,46 @@ class BodyData:
         except exceptions.FallbackLanguageError:
             log.warning("Missing fallback for language: %s", lang)
             return text
+
+    def get_mentions(
+        self,
+        data: MentionsData | None,
+        language_range: Sequence[LanguageRange] | None = None,
+    ) -> MentionsData | None:
+        """Translate wire ranges to the selected body after removing fallbacks."""
+        if data is None:
+            return None
+        lang, text = self._get_body(language_range)
+        removals: list[FallbackRange] | None = []
+        if self._fallbacks_for and self._fallback_ns:
+            try:
+                removals = get_fallback_ranges(
+                    self._fallbacks_for, self._fallback_ns, lang, text
+                )
+            except exceptions.FallbackLanguageError:
+                pass
+        mentions = []
+        for mention in data.mentions:
+            if mention.begin is None or mention.end is None:
+                mentions.append(mention)
+                continue
+            if (
+                (mention.language or self._language) != (lang or self._language)
+                or mention.end > len(text)
+                or removals is None
+            ):
+                mentions.append(mention.without_range())
+                continue
+            translated = mention
+            for removal in removals:
+                assert translated.begin is not None and translated.end is not None
+                if removal.start < translated.end and removal.end > translated.begin:
+                    translated = translated.without_range()
+                    break
+                if removal.end <= translated.begin:
+                    translated = translated.shifted(removal.start - removal.end)
+            mentions.append(translated)
+        return MentionsData(tuple(mentions), data.count)
 
 
 @dataclass

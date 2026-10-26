@@ -2,10 +2,30 @@ import unittest
 
 from nbxmpp.modules.omemo import _parse_bundle
 from nbxmpp.modules.omemo import _parse_devicelist
+from nbxmpp.modules.omemo import cleanup_stanza
+from nbxmpp.protocol import Message
 from nbxmpp.simplexml import Node
 
 
 class OMEMOTest(unittest.TestCase):
+
+    def test_cleanup_preserves_all_matching_children(self):
+        stanza = Message(body="plaintext")
+        for target in ("alice", "bob"):
+            stanza.addChild(
+                "mention", attrs={"occupantid": target}, namespace="urn:xmpp:mentions:0"
+            )
+        stanza.addChild(
+            "mention", attrs={"occupantid": "not-allowed"}, namespace="urn:other"
+        )
+        stanza.addChild("thread", payload="a-thread")
+        cleanup_stanza(stanza, [("mention", "urn:xmpp:mentions:0"), ("thread", None)])
+        self.assertEqual(
+            [n.getAttr("occupantid") for n in stanza.getTags("mention")],
+            ["alice", "bob"],
+        )
+        self.assertIsNone(stanza.getBody())
+        self.assertEqual(stanza.getTagData("thread"), "a-thread")
 
     def test_parsing(self):
 

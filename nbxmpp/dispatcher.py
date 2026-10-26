@@ -46,6 +46,7 @@ from nbxmpp.modules.last_activity import LastActivity
 from nbxmpp.modules.location import Location
 from nbxmpp.modules.mam import MAM
 from nbxmpp.modules.mds import MDS
+from nbxmpp.modules.mentions import Mentions
 from nbxmpp.modules.message import BaseMessage
 from nbxmpp.modules.misc import unwrap_carbon
 from nbxmpp.modules.misc import unwrap_mam
@@ -132,6 +133,7 @@ NBXMPPModuleNameT = Literal[
     "Location",
     "MAM",
     "MDS",
+    "Mentions",
     "Moderation",
     "Mood",
     "MUC",
@@ -190,6 +192,7 @@ NBXMPPModuleT = (
     | Location
     | MAM
     | MDS
+    | Mentions
     | Moderation
     | Mood
     | MUC
@@ -325,6 +328,8 @@ class StanzaDispatcher(Observable):
     @overload
     def get_module(self, name: Literal["MDS"]) -> MDS: ...
     @overload
+    def get_module(self, name: Literal["Mentions"]) -> Mentions: ...
+    @overload
     def get_module(self, name: Literal["BaseMessage"]) -> BaseMessage: ...
     @overload
     def get_module(self, name: Literal["Mood"]) -> Mood: ...
@@ -413,6 +418,7 @@ class StanzaDispatcher(Observable):
         self._modules["Location"] = Location(self._client)
         self._modules["MAM"] = MAM(self._client)
         self._modules["MDS"] = MDS(self._client)
+        self._modules["Mentions"] = Mentions(self._client)
         self._modules["Moderation"] = Moderation(self._client)
         self._modules["Mood"] = Mood(self._client)
         self._modules["MUC"] = MUC(self._client)
