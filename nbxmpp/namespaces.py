@@ -25,6 +25,7 @@ class _Namespaces:
     BOOKMARKS_COMPAT: str = "urn:xmpp:bookmarks:1#compat"
     BOOKMARKS_COMPAT_PEP: str = "urn:xmpp:bookmarks:1#compat-pep"
     BOOKMARK_CONVERSION: str = "urn:xmpp:bookmarks-conversion:0"
+    BOOKMARK_PINNING: str = "urn:xmpp:bookmarks-pinning:0"
     BROWSE: str = "jabber:iq:browse"
     BYTESTREAM: str = "http://jabber.org/protocol/bytestreams"
     CAPS: str = "http://jabber.org/protocol/caps"

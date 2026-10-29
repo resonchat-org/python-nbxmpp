@@ -5,6 +5,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 import logging
+from copy import deepcopy
 
 from nbxmpp.errors import MalformedStanzaError
 from nbxmpp.namespaces import Namespace
@@ -56,6 +57,11 @@ def parse_bookmark(item: Node) -> BookmarkData:
     password = conference.getTagData("password") or None
     extensions = conference.getTag("extensions")
 
+    if extensions is not None:
+        pinned = bool(extensions.getTag("pinned", namespace=Namespace.BOOKMARK_PINNING))
+    else:
+        pinned = False
+
     return BookmarkData(
         jid=jid,
         name=name,
@@ -63,6 +69,7 @@ def parse_bookmark(item: Node) -> BookmarkData:
         autojoin=autojoin,
         password=password,
         extensions=extensions,
+        pinned=pinned,
     )
 
 
@@ -121,9 +128,33 @@ def build_conference_node(bookmark: BookmarkData):
         conference.setTagData("nick", bookmark.nick)
     if bookmark.password:
         conference.setTagData("password", bookmark.password)
-    if bookmark.extensions is not None:
-        conference.addChild(node=bookmark.extensions)
+    if bookmark.pinned:
+        pin_node = Node("pinned")
+        pin_node.namespace = Namespace.BOOKMARK_PINNING
+    else:
+        pin_node = None
+    extensions = _set_extensions(
+        bookmark.extensions, "pinned", Namespace.BOOKMARK_PINNING, pin_node
+    )
+    if extensions is not None:
+        conference.addChild(node=extensions)
     return conference
+
+
+def _set_extensions(
+    extensions: Node | None,
+    name: str,
+    namespace: str,
+    node: Node | None,
+) -> Node | None:
+    result = deepcopy(extensions) if extensions is not None else Node("extensions")
+    for node_ in result.getTags(name, namespace=namespace):
+        result.delChild(node_)
+    if node is not None:
+        result.addChild(node=node)
+    if not result.getChildren():
+        return None
+    return result
 
 
 def build_storage_node(bookmarks: list[BookmarkData]):
