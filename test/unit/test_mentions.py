@@ -7,169 +7,221 @@ import unittest
 from test.lib.util import StanzaHandlerTest
 from unittest.mock import Mock
 
-from nbxmpp.errors import MalformedStanzaError
 from nbxmpp.modules.fallback import parse_fallback_indication
 from nbxmpp.modules.mentions import MAX_MENTIONS
+from nbxmpp.modules.mentions import MAX_SPANS
 from nbxmpp.modules.mentions import Mentions
 from nbxmpp.modules.mentions import parse_mentions
-from nbxmpp.modules.mentions import parse_permissions
 from nbxmpp.modules.mentions import set_mentions
 from nbxmpp.namespaces import Namespace
-from nbxmpp.protocol import Iq
 from nbxmpp.protocol import JID
 from nbxmpp.protocol import Message
-from nbxmpp.simplexml import Node
 from nbxmpp.structs import BodyData
 from nbxmpp.structs import Mention
 from nbxmpp.structs import MessageProperties
 from nbxmpp.structs import StanzaHandler
 
 
+def sample(contents, *, span="start='3' end='8'", language=""):
+    return Message(
+        node=f"""<message type='groupchat'><body>Hi Alice and Bob</body>
+      <markup xmlns='urn:xmpp:markup:0' {language}>
+        <span {span}>{contents}</span>
+      </markup></message>"""
+    )
+
+
+def occupant(target="alice-id", **kwargs):
+    return Mention(occupant_id=target, begin=3, end=8, **kwargs)
+
+
 class MentionsTest(unittest.TestCase):
-    def test_round_trip(self):
+    def test_round_trip_and_exact_new_wire_format(self):
         mentions = (
-            Mention(occupant_id="alice-id", begin=3, end=8, active=True),
-            Mention(jid=JID.from_string("room@example.test/Bob"), noping=True),
-            Mention(group=Namespace.MENTIONS + "#channel"),
-            Mention(group=Namespace.MENTIONS + "#hats", uri="urn:example:reader"),
-            Mention(occupant_id="alice-id", begin=3, end=8, language="ja"),
+            occupant(active=True),
+            occupant("second-id"),
+            Mention(
+                group=Namespace.MENTIONS + "#hats",
+                uri="urn:example:reader",
+                begin=13,
+                end=16,
+            ),
         )
-        stanza = Message(body="Hi Alice")
+        stanza = Message(body="Hi Alice and Bob")
         set_mentions(stanza, mentions)
         parsed = parse_mentions(Message(node=str(stanza)))
-        self.assertIsNotNone(parsed)
         self.assertEqual(parsed.mentions, mentions)
-        self.assertEqual(parsed.count, len(mentions))
-
-    def test_empty_and_wrong_namespace(self):
-        stanza = Message(body="Hello")
-        self.assertIsNone(parse_mentions(stanza))
-        stanza.addChild("mention", attrs={"occupantid": "alice"}, namespace="urn:other")
-        self.assertIsNone(parse_mentions(stanza))
-
-    def test_permission_request_validates_form_and_sender(self):
-        room = JID.from_string("room@example.test")
-        form = """<x xmlns='jabber:x:data' type='form'>
-          <field var='FORM_TYPE'><value>urn:xmpp:mentions:0</value></field>
-          <field var='mentions#count'><value>2</value></field>
-          <field var='mentions#individual'><value>participants</value></field>
-        </x>"""
-        for sender, payload, valid in (
-            (str(room), form, True),
-            ("other@example.test", form, False),
-            (str(room), "", False),
-        ):
-            generator = Mentions.request_permissions.__wrapped__(Mentions(Mock()), room)
-            next(generator)
-            request = generator.send(Mock())
-            self.assertEqual(request.getTo(), room)
-            response = Iq(
-                node=f"""<iq from='{sender}' type='result'>
-                <query xmlns='urn:xmpp:mentions:0'>{payload}</query></iq>"""
-            )
-            if valid:
-                result = generator.send(response)
-                self.assertEqual(result.jid, room)
-                self.assertEqual(parse_permissions(result.form).count, 2)
-            else:
-                with self.assertRaises(MalformedStanzaError):
-                    generator.send(response)
-
-    def test_invalid_targets_do_not_lose_message_or_valid_mentions(self):
-        stanza = Message(body="hello")
-        for attrs in (
-            {},
-            {"jid": ""},
-            {"jid": "a@b", "occupantid": "id"},
-            {"jid": "a@b", "mentions": "urn:group"},
-            {"occupantid": ""},
-            {"mentions": "relative"},
-            {"occupantid": "id", "uri": "urn:group"},
-        ):
-            stanza.addChild("mention", attrs=attrs, namespace=Namespace.MENTIONS)
-        stanza.addChild(
-            "mention", attrs={"occupantid": "valid"}, namespace=Namespace.MENTIONS
+        self.assertEqual(parsed.count, 3)
+        self.assertEqual(stanza.getTags("mention", namespace=Namespace.MENTIONS), [])
+        markup = stanza.getTag("markup", namespace=Namespace.MARKUP)
+        spans = markup.getTags("span", namespace=Namespace.MARKUP)
+        self.assertEqual(len(spans), 2)
+        nodes = spans[0].getTags("mention", namespace=Namespace.MENTIONS)
+        self.assertEqual(
+            nodes[0].getAttrs(),
+            {
+                "type": Namespace.MENTIONS + "#occupant",
+                "target": "alice-id",
+                "active": "true",
+            },
         )
-        data = parse_mentions(stanza)
-        self.assertEqual(data.mentions, (Mention(occupant_id="valid"),))
-        self.assertEqual(data.count, 8)
-        self.assertEqual(stanza.getBody(), "hello")
 
-    def test_invalid_ranges_preserve_identity(self):
-        for attrs in (
-            {"begin": "0"},
-            {"end": "1"},
-            {"begin": "-1", "end": "4"},
-            {"begin": "4", "end": "4"},
-            {"begin": "8", "end": "3"},
-            {"begin": "NaN", "end": "7"},
-            {"begin": "0.5", "end": "7"},
-        ):
-            with self.subTest(attrs=attrs):
-                stanza = Message(body="Alice")
-                stanza.addChild(
-                    "mention",
-                    attrs={"occupantid": "alice", **attrs},
-                    namespace=Namespace.MENTIONS,
-                )
-                self.assertEqual(
-                    parse_mentions(stanza).mentions, (Mention(occupant_id="alice"),)
-                )
-
-    def test_unknown_modifiers_are_not_interpreted_as_known_modifiers(self):
-        stanza = Message(body="Alice")
-        node = stanza.addChild(
-            "mention", attrs={"occupantid": "alice"}, namespace=Namespace.MENTIONS
+    def test_old_format_is_not_accepted(self):
+        stanza = Message(
+            node="""<message><body>Alice</body>
+          <mention xmlns='urn:xmpp:mentions:0' occupantid='alice' begin='0' end='5'/>
+        </message>"""
         )
-        node.addChild("noping", namespace="urn:other")
-        mention = parse_mentions(stanza).mentions[0]
-        self.assertFalse(mention.noping)
-        self.assertEqual(mention.unknown_modifiers, ("{urn:other}noping",))
+        self.assertIsNone(parse_mentions(stanza))
+        stanza = sample("<mention xmlns='urn:xmpp:mentions:0' occupantid='alice'/>")
+        self.assertEqual(parse_mentions(stanza).mentions, ())
+
+    def test_wrong_namespace_is_not_a_mention(self):
+        self.assertIsNone(
+            parse_mentions(sample("<mention xmlns='urn:other' type='urn:test'/>"))
+        )
+
+    def test_missing_type_and_bad_targets_do_not_drop_message(self):
+        contents = """
+          <mention xmlns='urn:xmpp:mentions:0'/>
+          <mention xmlns='urn:xmpp:mentions:0' type='relative'/>
+          <mention xmlns='urn:xmpp:mentions:0' type='urn:xmpp:mentions:0#occupant'/>
+          <mention xmlns='urn:xmpp:mentions:0' type='urn:xmpp:mentions:0#channel' target='other-room'/>
+          <mention xmlns='urn:xmpp:mentions:0' type='urn:xmpp:mentions:0#hats' target='relative'/>
+          <mention xmlns='urn:xmpp:mentions:0' type='urn:xmpp:mentions:0#occupant' target='valid'/>
+        """
+        stanza = sample(contents)
+        self.assertEqual(parse_mentions(stanza).mentions, (occupant("valid"),))
+        self.assertEqual(parse_mentions(stanza).count, 6)
+        self.assertEqual(stanza.getBody(), "Hi Alice and Bob")
+
+    def test_active_uses_xml_boolean_attribute_not_child(self):
+        for value, expected in (
+            ("true", True),
+            ("1", True),
+            ("false", False),
+            ("0", False),
+        ):
+            with self.subTest(value=value):
+                stanza = sample(
+                    f"<mention xmlns='urn:xmpp:mentions:0' type='urn:xmpp:mentions:0#occupant' target='alice' active='{value}'/>"
+                )
+                self.assertEqual(parse_mentions(stanza).mentions[0].active, expected)
+        stanza = sample(
+            "<mention xmlns='urn:xmpp:mentions:0' type='urn:xmpp:mentions:0#occupant' target='alice' active='yes'/>"
+        )
+        self.assertEqual(parse_mentions(stanza).mentions, ())
+
+    def test_unknown_markup_attributes_and_children_are_ignored(self):
+        stanza = sample(
+            """<mention xmlns='urn:xmpp:mentions:0' type='urn:xmpp:mentions:0#occupant' target='alice' extra='future'>
+            <quiet xmlns='urn:custom'/></mention>"""
+        )
+        self.assertEqual(parse_mentions(stanza).mentions, (occupant("alice"),))
+
+    def test_all_new_role_and_affiliation_types_round_trip(self):
+        for suffix in (
+            "channel",
+            "moderators",
+            "participants",
+            "visitors",
+            "owners",
+            "admins",
+            "members",
+            "none",
+        ):
+            with self.subTest(suffix=suffix):
+                mention = Mention(
+                    group=Namespace.MENTIONS + "#" + suffix, begin=0, end=2
+                )
+                stanza = Message(body="Hi")
+                set_mentions(stanza, [mention])
+                self.assertEqual(parse_mentions(stanza).mentions, (mention,))
+
+    def test_invalid_span_ranges_are_not_hidden_mentions(self):
+        for span in (
+            "",
+            "start='0'",
+            "start='-1' end='4'",
+            "start='4' end='4'",
+            "start='8' end='3'",
+            "start='NaN' end='7'",
+            "start='0.5' end='7'",
+        ):
+            with self.subTest(span=span):
+                stanza = sample(
+                    "<mention xmlns='urn:xmpp:mentions:0' type='urn:xmpp:mentions:0#occupant' target='alice'/>",
+                    span=span,
+                )
+                self.assertEqual(parse_mentions(stanza).mentions, ())
 
     def test_replacement_is_atomic(self):
-        stanza = Message(body="Alice")
-        set_mentions(stanza, [Mention(occupant_id="original")])
-        with self.assertRaises(ValueError):
-            set_mentions(stanza, [Mention(group="relative")])
-        self.assertEqual(
-            parse_mentions(stanza).mentions, (Mention(occupant_id="original"),)
-        )
+        stanza = Message(body="Hi Alice")
+        set_mentions(stanza, [occupant()])
+        original = str(stanza)
+        for mention in (
+            occupant("bad", active=False),
+            Mention(group="relative", begin=0, end=2),
+            Mention(occupant_id="hidden"),
+        ):
+            if mention.occupant_id == "bad":
+                mention = dataclasses.replace(mention, end=500)
+            with self.subTest(mention=mention), self.assertRaises(ValueError):
+                set_mentions(stanza, [mention])
+            self.assertEqual(str(stanza), original)
         set_mentions(stanza, [])
         self.assertIsNone(parse_mentions(stanza))
 
-    def test_shared_ranges_are_allowed_but_partial_overlap_is_not(self):
-        stanza = Message(body="Alice Bob")
-        shared = [
-            Mention(occupant_id=target, begin=0, end=5) for target in ("alice", "bob")
-        ]
+    def test_non_mention_markup_survives_replacement(self):
+        stanza = sample("<emphasis/>")
+        set_mentions(stanza, [occupant()])
+        markup = stanza.getTag("markup", namespace=Namespace.MARKUP)
+        self.assertEqual(len(markup.getTags("span")), 1)
+        self.assertIsNotNone(markup.getTag("span").getTag("emphasis"))
+        set_mentions(stanza, [])
+        markup = stanza.getTag("markup", namespace=Namespace.MARKUP)
+        self.assertIsNotNone(markup.getTag("span").getTag("emphasis"))
+
+    def test_shared_range_is_one_span_partial_overlap_is_rejected(self):
+        stanza = Message(body="Hi Alice and Bob")
+        shared = [occupant("alice"), occupant("second")]
         set_mentions(stanza, shared)
-        self.assertEqual(parse_mentions(stanza).mentions, tuple(shared))
+        self.assertEqual(len(stanza.getTag("markup").getTags("span")), 1)
         with self.assertRaisesRegex(ValueError, "overlap"):
             set_mentions(
-                stanza, [*shared, Mention(occupant_id="charlie", begin=3, end=9)]
+                stanza, [*shared, Mention(occupant_id="third", begin=6, end=10)]
             )
         self.assertEqual(parse_mentions(stanza).mentions, tuple(shared))
 
+    def test_inbound_overlapping_spans_are_not_interpreted(self):
+        stanza = sample(
+            "<mention xmlns='urn:xmpp:mentions:0' type='urn:xmpp:mentions:0#occupant' target='alice'/>"
+        )
+        stanza.getTag("markup").addChild(
+            "span", attrs={"start": "5", "end": "10"}, namespace=Namespace.MARKUP
+        ).addChild("emphasis", namespace=Namespace.MARKUP)
+        self.assertEqual(parse_mentions(stanza).mentions, ())
+
     def test_bounded_work_keeps_wire_count(self):
-        stanza = Message(body="Alice")
-        for _ in range(MAX_MENTIONS + 1):
-            stanza.addChild(
-                "mention", attrs={"occupantid": "alice"}, namespace=Namespace.MENTIONS
+        stanza = sample(
+            "".join(
+                "<mention xmlns='urn:xmpp:mentions:0' type='urn:xmpp:mentions:0#occupant' target='alice'/>"
+                for _ in range(MAX_MENTIONS + 1)
             )
+        )
         self.assertEqual(parse_mentions(stanza).mentions, ())
         self.assertEqual(parse_mentions(stanza).count, MAX_MENTIONS + 1)
         with self.assertRaises(ValueError):
-            set_mentions(Message(), [Mention(occupant_id="alice")] * (MAX_MENTIONS + 1))
+            set_mentions(Message(body="Hi Alice"), [occupant()] * (MAX_MENTIONS + 1))
 
     def test_real_handler(self):
         properties = MessageProperties(JID.from_string("me@example.test"))
-        stanza = Message(body="Alice")
-        set_mentions(stanza, [Mention(occupant_id="alice")])
-        module = Mentions(Mock())
-        module._process_message(Mock(), stanza, properties)
-        self.assertEqual(properties.mentions.mentions, (Mention(occupant_id="alice"),))
+        stanza = Message(body="Hi Alice")
+        set_mentions(stanza, [occupant()])
+        Mentions(Mock())._process_message(Mock(), stanza, properties)
+        self.assertEqual(properties.mentions.mentions, (occupant(),))
 
-    def test_models_reject_inconsistent_ranges(self):
+    def test_models_are_immutable_and_reject_bad_ranges(self):
         for values in (
             {},
             {"occupant_id": ""},
@@ -180,80 +232,76 @@ class MentionsTest(unittest.TestCase):
         ):
             with self.subTest(values=values), self.assertRaises(ValueError):
                 Mention(**values)
-        mention = Mention(occupant_id="alice", begin=3, end=8)
+        mention = occupant()
         self.assertEqual(mention.shifted(2).begin, 5)
-        self.assertEqual(mention.without_range().occupant_id, "alice")
         with self.assertRaises(dataclasses.FrozenInstanceError):
             mention.begin = 0
 
-    def test_text_inside_modifier_does_not_drop_the_message(self):
-        stanza = Message(
-            node="""<message><body>Alice</body>
-          <mention xmlns='urn:xmpp:mentions:0' occupantid='alice'>
-            text<quiet xmlns='urn:custom'>text</quiet>
-          </mention></message>"""
-        )
-        self.assertEqual(parse_mentions(stanza).mentions[0].occupant_id, "alice")
-
-    def test_permissions(self):
-        form = Node(
-            node="""<x xmlns="jabber:x:data" type="form">
-          <field var="FORM_TYPE"><value>urn:xmpp:mentions:0</value></field>
-          <field var="mentions#count"><value>2</value></field>
-          <field var="mentions#individual"><value>participants</value></field>
-          <field var="mentions#channel"><value>moderators</value></field>
-          <field var="mentions#associations"><value>none</value></field>
-        </x>"""
-        )
-        permissions = parse_permissions(form)
-        individual = Mention(occupant_id="alice")
-        channel = Mention(group=Namespace.MENTIONS + "#channel")
-        self.assertTrue(permissions.allows(individual, "participant", 2))
-        self.assertFalse(permissions.allows(individual, "visitor", 1))
-        self.assertFalse(permissions.allows(individual, "moderator", 3))
-        self.assertFalse(permissions.allows(channel, "participant", 1))
-        self.assertTrue(permissions.allows(channel, "moderator", 1))
-        self.assertFalse(
-            permissions.allows(
-                Mention(group=Namespace.MENTIONS + "#owner"), "moderator", 1
-            )
-        )
-        for bad in ("-1", "NaN", "1.5", ""):
-            form.getTags("field")[1].setTagData("value", bad)
-            with self.assertRaises(ValueError):
-                parse_permissions(form)
-
     def test_ranges_follow_reply_fallback_removal(self):
-
         stanza = Message(
             node="""<message><body>&gt; Bob\n\nHi Alice</body>
-          <fallback xmlns="urn:xmpp:fallback:0" for="urn:xmpp:reply:0">
-            <body start="0" end="7" />
-          </fallback>
-          <mention xmlns="urn:xmpp:mentions:0" occupantid="alice" begin="10" end="15"/>
-          <mention xmlns="urn:xmpp:mentions:0" occupantid="bob" begin="2" end="5"/>
-        </message>"""
+          <fallback xmlns='urn:xmpp:fallback:0' for='urn:xmpp:reply:0'><body start='0' end='7'/></fallback>
+          <markup xmlns='urn:xmpp:markup:0'>
+            <span start='10' end='15'><mention xmlns='urn:xmpp:mentions:0' type='urn:xmpp:mentions:0#occupant' target='alice'/></span>
+            <span start='2' end='5'><mention xmlns='urn:xmpp:mentions:0' type='urn:xmpp:mentions:0#occupant' target='bob'/></span>
+          </markup></message>"""
         )
-        fallbacks = parse_fallback_indication(Mock(), stanza)
-        body = BodyData(stanza, fallbacks, {Namespace.REPLY})
+        body = BodyData(
+            stanza, parse_fallback_indication(Mock(), stanza), {Namespace.REPLY}
+        )
         self.assertEqual(body.get(None), "Hi Alice")
         mentions = body.get_mentions(parse_mentions(stanza)).mentions
-        self.assertEqual(mentions[0], Mention(occupant_id="alice", begin=3, end=8))
+        self.assertEqual(mentions[0], occupant("alice"))
         self.assertIsNone(mentions[1].begin)
 
-    def test_body_bounds_and_language_do_not_change_target(self):
+    def test_language_and_unicode_codepoints(self):
         stanza = Message(body="Hi Alice")
-        body = BodyData(stanza)
-        set_mentions(
-            stanza,
-            [
-                Mention(occupant_id="alice", begin=0, end=500),
-                Mention(occupant_id="bob", begin=0, end=2, language="ja"),
-            ],
+        stanza.addChild("body", attrs={"xml:lang": "ja"}, payload=["\U0001F433 whale"])
+        mention = Mention(occupant_id="whale", begin=2, end=7, language="ja")
+        set_mentions(stanza, [occupant(), mention])
+        self.assertEqual(parse_mentions(stanza).mentions, (occupant(), mention))
+
+    def test_body_selection_drops_out_of_bounds_or_other_language_mentions(self):
+        stanza = sample(
+            "<mention xmlns='urn:xmpp:mentions:0' "
+            "type='urn:xmpp:mentions:0#occupant' target='alice'/>",
+            span="start='3' end='500'",
         )
-        mentions = body.get_mentions(parse_mentions(stanza)).mentions
-        self.assertEqual([m.occupant_id for m in mentions], ["alice", "bob"])
-        self.assertTrue(all(m.begin is None for m in mentions))
+        data = BodyData(stanza).get_mentions(parse_mentions(stanza))
+        self.assertEqual(data.mentions, ())
+        self.assertEqual(data.count, 1)
+        stanza = Message(body="Hi Alice")
+        stanza.addChild("body", attrs={"xml:lang": "ja"}, payload=["Hi Alice"])
+        set_mentions(stanza, [occupant(language="ja")])
+        self.assertEqual(
+            BodyData(stanza).get_mentions(parse_mentions(stanza)).mentions, ()
+        )
+
+    def test_oversized_span_budget_is_not_actionable(self):
+        stanza = Message(body="A" * (MAX_SPANS + 1))
+        markup = stanza.addChild("markup", namespace=Namespace.MARKUP)
+        for index in range(MAX_SPANS + 1):
+            markup.addChild(
+                "span",
+                attrs={"start": str(index), "end": str(index + 1)},
+                namespace=Namespace.MARKUP,
+            )
+        self.assertEqual(parse_mentions(stanza).mentions, ())
+        self.assertGreater(parse_mentions(stanza).count, MAX_MENTIONS)
+
+    def test_serialization_preserves_unrelated_blocks_and_unknown_extensions(self):
+        stanza = sample("<emphasis/><future xmlns='urn:example:markup'/>")
+        markup = stanza.getTag("markup", namespace=Namespace.MARKUP)
+        markup.addChild(
+            "bcode", attrs={"start": "9", "end": "12"}, namespace=Namespace.MARKUP
+        )
+        set_mentions(stanza, [occupant()])
+        set_mentions(stanza, [])
+        markup = stanza.getTag("markup", namespace=Namespace.MARKUP)
+        self.assertIsNotNone(markup.getTag("bcode", namespace=Namespace.MARKUP))
+        self.assertIsNotNone(
+            markup.getTag("span").getTag("future", namespace="urn:example:markup")
+        )
 
 
 class MentionsDispatcherTest(StanzaHandlerTest):
@@ -266,26 +314,18 @@ class MentionsDispatcherTest(StanzaHandlerTest):
         self.dispatcher.register_handler(
             StanzaHandler(name="message", callback=on_message, priority=100)
         )
-        message = """<message xmlns='jabber:client' from='room@example.test/Bob'
-            to='test@test.test' type='groupchat'><body>Hello Alice</body>
-            <mention xmlns='urn:xmpp:mentions:0' occupantid='alice' begin='6' end='11'/>
-            </message>"""
+        message = """<message xmlns='jabber:client' from='room@example.test/Bob' to='test@test.test' type='groupchat'><body>Hello Alice</body>
+          <markup xmlns='urn:xmpp:markup:0'><span start='6' end='11'>
+            <mention xmlns='urn:xmpp:mentions:0' type='urn:xmpp:mentions:0#occupant' target='alice'/>
+          </span></markup></message>"""
         for xml in (
             message,
-            """<message xmlns='jabber:client' from='test@test.test'>
-              <received xmlns='urn:xmpp:carbons:2'>
-                <forwarded xmlns='urn:xmpp:forward:0'>"""
+            "<message xmlns='jabber:client' from='test@test.test'><received xmlns='urn:xmpp:carbons:2'><forwarded xmlns='urn:xmpp:forward:0'>"
             + message
-            + """
-                </forwarded></received></message>""",
-            """<message xmlns='jabber:client' from='room@example.test'>
-              <result xmlns='urn:xmpp:mam:2' queryid='query' id='archived'>
-                <forwarded xmlns='urn:xmpp:forward:0'>
-                  <delay xmlns='urn:xmpp:delay' stamp='2026-10-25T12:00:00Z'/>
-                  """
+            + "</forwarded></received></message>",
+            "<message xmlns='jabber:client' from='room@example.test'><result xmlns='urn:xmpp:mam:2' queryid='query' id='archived'><forwarded xmlns='urn:xmpp:forward:0'><delay xmlns='urn:xmpp:delay' stamp='2026-10-25T12:00:00Z'/>"
             + message
-            + """
-                </forwarded></result></message>""",
+            + "</forwarded></result></message>",
         ):
             with self.subTest(xml=xml):
                 received.reset_mock()

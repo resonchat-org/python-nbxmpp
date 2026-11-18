@@ -1,27 +1,22 @@
-# Explicit Mentions (XEP-0513)
+# Intentional Mention Markup (XEP-0513)
 
-This implementation targets version 0.1.0 of
-[XEP-0513](https://xmpp.org/extensions/xep-0513.html), an experimental protocol.
-Application policy, recipient discovery, and notification UI remain the client's
-responsibility.
+This development implementation targets
+[XEP-0513 0.1.1](https://xmpp.org/extensions/attic/xep-0513-0.1.1.html),
+an experimental protocol. It does not parse or emit the incompatible 0.1.0
+format. Application policy, discovery and notification UI belong to the client.
 
-## API
+## API and Wire Format
 
 `MessageProperties.mentions` contains `MentionsData`, or `None` when no mention
-elements were present. `MentionsData.count` is the original number of elements,
-including malformed ones: filtering them must not bypass a room's count limit.
-An empty parsed tuple is therefore distinct from absent metadata.
+markup was present. `count` includes malformed wire entries and is useful for
+local parsing/notification limits; it is not a server permission-form contract.
+An empty parsed tuple is distinct from absent metadata.
 
-`Mention` is immutable and has exactly one target: `occupant_id`, `jid`, or
-`group`. Ranges, language, group URI, `active`, and `noping` are separate from
-that identity. Unsupported modifiers are retained rather than guessed.
-
-`parse_mentions()` reads direct children in the mentions namespace.
-`set_mentions()` validates the entire replacement before changing the stanza.
-It rejects unsupported modifiers and partially overlapping ranges, but allows
-identical ranges for several recipients. Parsing is limited to 256 elements;
-oversized input retains its wire count but produces no actionable targets.
-Invalid range hints do not erase otherwise valid targets.
+`Mention` is immutable. An individual target is an `occupant_id`; groups use
+`group`, with `uri` carrying the target URI for hats or custom types. `begin`
+and `end` describe the containing XEP-0394 span, `language` its body language,
+and `active` is the boolean modifier. There is no JID target, `noping` modifier,
+server/space mention support or mention permission IQ API.
 
 ```python
 from nbxmpp.modules.mentions import set_mentions
@@ -30,37 +25,49 @@ from nbxmpp.structs import Mention
 set_mentions(stanza, [Mention(occupant_id="stable-id", begin=3, end=8)])
 ```
 
-Wire ranges use the original body. Use
+For a body of `Hi Alice`, this serializes as:
+
+```xml
+<markup xmlns='urn:xmpp:markup:0'>
+  <span start='3' end='8'>
+    <mention xmlns='urn:xmpp:mentions:0'
+             type='urn:xmpp:mentions:0#occupant' target='stable-id'/>
+  </span>
+</markup>
+```
+
+Shared ranges use a single span with multiple mention children. Group targets
+include channel, roles, plural affiliations (`#owners`, `#admins`, `#members`),
+and hats. Unknown type URIs are retained but not interpreted by this library.
+Individuals in one-to-one chats and rooms without occupant IDs are not defined
+by this revision; clients must not manufacture a JID fallback.
+
+`parse_mentions()` reads markup spans, validates required attributes and boolean
+values, and ignores malformed/overlapping markup. Work is capped at 256 mention
+elements and 1024 spans. `set_mentions()` constructs and validates the complete
+replacement before changing the stanza. It rejects missing/out-of-body ranges
+and partial span overlaps, and preserves unrelated XEP-0394 styles and blocks.
+
+Wire ranges count Unicode code points in the original body. Use
 `properties.bodies.get_mentions(properties.mentions, language_range)` alongside
-`properties.bodies.get(language_range)` to obtain matching display coordinates
-after fallback removal. Out-of-bounds ranges, other-language hints, and ranges
-inside removed fallbacks become range-less references.
+`properties.bodies.get(language_range)` for coordinates after fallback removal.
+Out-of-body or other-language mentions do not apply to the selected body.
+Valid references whose ranges intersect removed fallback content can still be
+inspected as range-less references; they cannot be serialized as a new mention
+without a new range.
 
-The dispatcher runs the same module after unwrapping live messages, carbons,
-and MAM results, and after decryption. The protocol layer does not match names
-or infer missing identities.
-
-## Permissions
-
-The `Mentions` module exposes `request_permissions(room_jid)` and
-`set_permissions(room_jid, form)`, using the existing IQ task conventions.
-Missing/invalid response forms and unexpected senders raise
-`MalformedStanzaError`; stanza errors remain `StanzaError`.
-
-`parse_permissions(form)` returns immutable `MentionPermissions`.
-`allows(mention, sender_role, original_count)` checks the count and minimum role.
-Role/affiliation targets use the `mentions#associations` permission. Unknown or
-absent group permissions deny that group. Applications must authenticate room
-broadcasts and merge partial forms before parsing a replacement policy.
+The dispatcher uses the same parser for live messages, carbons and MAM results,
+after unwrapping and decryption. It does not infer identity from display names.
 
 ## Encryption and Verification
 
-The OMEMO cleanup helper preserves **all** children matching its allowlist, not
-just the first. Adding mentions to an allowlist leaves them visible and does
-not authenticate them with the encrypted body. Clients must make that policy
-explicit; nbxmpp does not decide whether disclosure is acceptable.
+The OMEMO cleanup helper preserves all children matching an allowlist entry.
+A client that permits external mention metadata must allowlist `markup` in
+`urn:xmpp:markup:0`, not a direct `mention` element. That metadata is visible
+and is not authenticated together with a body-only encrypted message. Disclosure
+must remain an explicit client policy; this library does not grant consent.
 
-Run `python -m unittest discover -s test`. Mention tests cover parser bounds,
-malformed input, modifiers, language/fallback mapping, permission IQs, atomic
-serialization, and actual dispatcher paths for live/carbon/MAM messages. The
-OMEMO tests include repeated allowlisted elements. No external server is used.
+Run `python -m unittest discover`. Tests cover the 0.1.1 wire shape, rejection
+of the old shape, targets, active booleans, bounded parsing, shared/overlapping
+spans, preservation of unrelated markup, atomic replacement, languages,
+fallback ranges, and real live/carbon/MAM dispatch. No external server is used.

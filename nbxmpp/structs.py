@@ -1495,9 +1495,8 @@ class MDSData:
 
 @dataclass(frozen=True)
 class Mention:
-    """An explicit target, independently of its optional textual representation."""
+    """A XEP-0513 0.1.1 target and its XEP-0394 display coordinates."""
 
-    jid: JID | None = None
     occupant_id: str | None = None
     group: str | None = None
     uri: str | None = None
@@ -1505,11 +1504,9 @@ class Mention:
     end: int | None = None
     language: str | None = None
     active: bool = False
-    noping: bool = False
-    unknown_modifiers: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
-        targets = (self.jid, self.occupant_id, self.group)
+        targets = (self.occupant_id, self.group)
         if sum(target is not None for target in targets) != 1:
             raise ValueError("A mention must have exactly one target")
         if self.occupant_id == "" or self.group == "":
@@ -1541,7 +1538,7 @@ class Mention:
 @dataclass(frozen=True)
 class MentionsData:
     mentions: tuple[Mention, ...]
-    # Discarding malformed entries must not bypass the room's mention limit.
+    # Include malformed wire entries in the parsing budget.
     count: int
 
 
@@ -1620,11 +1617,11 @@ class BodyData:
             if mention.begin is None or mention.end is None:
                 mentions.append(mention)
                 continue
-            if (
-                (mention.language or self._language) != (lang or self._language)
-                or mention.end > len(text)
-                or removals is None
-            ):
+            if (mention.language or self._language) != (
+                lang or self._language
+            ) or mention.end > len(text):
+                continue
+            if removals is None:
                 mentions.append(mention.without_range())
                 continue
             translated = mention
