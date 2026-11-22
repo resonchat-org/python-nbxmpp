@@ -85,6 +85,7 @@ if TYPE_CHECKING:
     from nbxmpp.modules.location import Location
     from nbxmpp.modules.mam import MAM
     from nbxmpp.modules.mds import MDS
+    from nbxmpp.modules.mentions import Mentions
     from nbxmpp.modules.message import BaseMessage
     from nbxmpp.modules.mood import Mood
     from nbxmpp.modules.muc import MUC
@@ -746,6 +747,8 @@ class Client(Observable):
     def get_module(self, name: Literal["MAM"]) -> MAM: ...
     @overload
     def get_module(self, name: Literal["MDS"]) -> MDS: ...
+    @overload
+    def get_module(self, name: Literal["Mentions"]) -> Mentions: ...
     @overload
     def get_module(self, name: Literal["BaseMessage"]) -> BaseMessage: ...
     @overload

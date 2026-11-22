@@ -88,6 +88,22 @@ def strip_fallback(
     lang: str | None,
     text: str,
 ) -> str:
+    fallbacks = get_fallback_ranges(fallbacks_for, fallback_ns, lang, text)
+    if fallbacks is None:
+        return ""
+    stripped_text = text
+    for range_ in fallbacks:
+        stripped_text = stripped_text[: range_.start] + stripped_text[range_.end :]
+    return stripped_text
+
+
+def get_fallback_ranges(
+    fallbacks_for: FallbacksForT,
+    fallback_ns: set[str],
+    lang: str | None,
+    text: str,
+) -> list[FallbackRange] | None:
+    """Return removals in application order; None denotes the complete body."""
     fallbacks: list[FallbackRange] = []
     # Gather all fallbacks we support
     for ns in fallback_ns:
@@ -99,7 +115,7 @@ def strip_fallback(
         if fallback_lang_map is None:
             # At least one of the fallbacks declared the whole
             # body as fallback
-            return ""
+            return None
 
         try:
             range_ = fallback_lang_map[lang]
@@ -110,21 +126,17 @@ def strip_fallback(
 
         if range_ is None:
             # No range means the whole body is considered a fallback
-            return ""
+            return None
 
         if range_.end > len(text):
             # Abort processing, because range is invalid
-            return text
+            return []
 
         fallbacks.append(range_)
 
     if not fallbacks:
-        return text
+        return []
 
     fallbacks.sort(key=operator.attrgetter("start"), reverse=True)
 
-    stripped_text = text
-    for range_ in fallbacks:
-        stripped_text = stripped_text[: range_.start] + stripped_text[range_.end :]
-
-    return stripped_text
+    return fallbacks
