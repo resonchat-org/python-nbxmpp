@@ -108,6 +108,7 @@ class BookmarkData(NamedTuple):
     nick: str | None = None
     autojoin: bool = False
     password: str | None = None
+    pinned: bool | None = None
     extensions: Node | None = None
 
 
