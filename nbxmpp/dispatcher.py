@@ -57,6 +57,7 @@ from nbxmpp.modules.muclumbus import Muclumbus
 from nbxmpp.modules.nickname import Nickname
 from nbxmpp.modules.ogp import OpenGraph
 from nbxmpp.modules.omemo import OMEMO
+from nbxmpp.modules.omemo_pq import OMEMOPQ
 from nbxmpp.modules.oob import OOB
 from nbxmpp.modules.openpgp import OpenPGP
 from nbxmpp.modules.pgplegacy import PGPLegacy
@@ -139,6 +140,7 @@ NBXMPPModuleNameT = Literal[
     "NativeBookmarks",
     "Nickname",
     "OMEMO",
+    "OMEMOPQ",
     "OOB",
     "OpenGraph",
     "OpenPGP",
@@ -339,6 +341,8 @@ class StanzaDispatcher(Observable):
     @overload
     def get_module(self, name: Literal["OMEMO"]) -> OMEMO: ...
     @overload
+    def get_module(self, name: Literal["OMEMOPQ"]) -> OMEMOPQ: ...
+    @overload
     def get_module(self, name: Literal["OOB"]) -> OOB: ...
     @overload
     def get_module(self, name: Literal["OpenGraph"]) -> OpenGraph: ...
@@ -420,6 +424,7 @@ class StanzaDispatcher(Observable):
         self._modules["NativeBookmarks"] = NativeBookmarks(self._client)
         self._modules["Nickname"] = Nickname(self._client)
         self._modules["OMEMO"] = OMEMO(self._client)
+        self._modules["OMEMOPQ"] = OMEMOPQ(self._client)
         self._modules["OOB"] = OOB(self._client)
         self._modules["OpenGraph"] = OpenGraph(self._client)
         self._modules["OpenPGP"] = OpenPGP(self._client)

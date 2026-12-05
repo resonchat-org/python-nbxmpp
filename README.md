@@ -49,3 +49,7 @@ to also install the optional dependency `gssapi`.
 To use python-nbxmpp, `import nbxmpp` in your application.
 
 To see an example check out [nbxmpp-client](https://pypi.org/project/nbxmpp-client/)
+
+## License
+
+python-nbxmpp remains GPL-3.0-or-later, while PQ OMEMO2 support is distributed under AGPL-3.0-only.

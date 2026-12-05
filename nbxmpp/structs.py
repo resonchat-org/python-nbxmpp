@@ -239,6 +239,47 @@ class OMEMOMessage(NamedTuple):
     payload: bytes | None
 
 
+class OMEMOPQAuth(NamedTuple):
+    pq_ik: bytes
+    pq_sig: bytes
+    ik_sig: bytes
+
+
+class OMEMOPQMessage(NamedTuple):
+    sid: int
+    keys: dict[str, dict[int, tuple[bytes, bool]]]
+    flat_keys: dict[int, tuple[bytes, bool]]
+    payload: bytes | None
+    commit: bytes | None = None
+    pq_auth: OMEMOPQAuth | None = None
+
+
+class OMEMOPQBundle(NamedTuple):
+    device_id: int
+    ik: bytes
+    spk: dict[str, int | bytes]
+    spk_signature: bytes
+    otpks: list[dict[str, int | bytes | None]]
+    kem_spk: dict[str, int | bytes]
+    kem_spk_signature: bytes
+    kem_otpks: list[dict[str, int | bytes | None]]
+    pq_ik: bytes
+    pq_sig: bytes
+    ik_sig: bytes
+    namespace: str = Namespace.OMEMO_PQ
+    rev: int = 4
+
+    def pick_prekey(self) -> dict[str, int | bytes | None] | None:
+        if not self.otpks:
+            return None
+        return secrets.choice(self.otpks)
+
+    def pick_kem_prekey(self) -> dict[str, int | bytes | None]:
+        if self.kem_otpks:
+            return secrets.choice(self.kem_otpks)
+        return self.kem_spk
+
+
 class AnnotationNote(NamedTuple):
     jid: JID
     data: str
@@ -1128,6 +1169,7 @@ class MessageProperties:
     pubsub_event: PubSubEventData | None = None
     openpgp: bytes | None = None
     omemo: OMEMOMessage | None = None
+    omemo_pq: OMEMOPQMessage | None = None
     encrypted: EncryptionData | None = None
     pgp_legacy: str | None = None
     marker: ChatMarker | None = None
@@ -1166,6 +1208,10 @@ class MessageProperties:
     @property
     def is_omemo(self) -> bool:
         return self.omemo is not None
+
+    @property
+    def is_omemo_pq(self) -> bool:
+        return self.omemo_pq is not None
 
     @property
     def is_openpgp(self) -> bool:
