@@ -271,6 +271,9 @@ class MUC(BaseModule):
         if muc_user is None:
             return
 
+        properties.occupant_id = stanza.getTagAttr(
+            "occupant-id", "id", namespace=Namespace.OCCUPANT_ID
+        )
         try:
             properties.muc_user = parse_muc_user(muc_user, is_presence=False)
         except StanzaMalformed as error:
@@ -284,12 +287,6 @@ class MUC(BaseModule):
         muc_user = stanza.getTag("x", namespace=Namespace.MUC_USER)
         if muc_user is None:
             return
-
-        occupant_id = stanza.getTagAttr(
-            "occupant-id", "id", namespace=Namespace.OCCUPANT_ID
-        )
-
-        properties.occupant_id = occupant_id
 
         if properties.is_muc_invite_or_decline:
             return
